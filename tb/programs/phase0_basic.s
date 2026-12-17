@@ -1,23 +1,38 @@
-# ============================================================
-# phase0_basic.s — PHASE 0 STUB (Student-Written Smoke Test)
-# ------------------------------------------------------------
-# Phase 0 TODO:
-#   Write a simple, hazard-free RV32I assembly program to
-#   verify that the unmodified starter datapath (IF -> ID ->
-#   EX -> MEM -> WB) works before implementing Phase 1.
-#
-# Guidelines:
-#   - Space every producer and consumer by at least 3
-#     independent instructions (or `nop`s) so no forwarding
-#     or load-use stalling is needed.
-#   - Exercise basic ALU ops (e.g., addi, add, sub, xor),
-#     upper immediates (lui), and memory access (sw, lw).
-#   - End the program with `ebreak` for a clean simulation halt.
-#
-# Run with:
-#   make test PROGRAM=tb/programs/phase0_basic.s
-# ============================================================
+# Phase 0 — Hazard-Free Baseline Datapath Smoke Test
+addi x1, x0, 15       # x1 = 15
+addi x2, x0, 6        # x2 = 6
+lui  x3, 0x1          # x3 = 0x00001000 (4096)
+nop
+nop
 
-    # TODO: Write your hazard-free test program here
+add  x4, x1, x2       # x4 = 15 + 6 = 21
+nop
+nop
+nop
 
-    ebreak
+sub  x5, x4, x2       # x5 = 21 - 6 = 15
+nop
+nop
+nop
+
+xor  x6, x5, x1       # x6 = 15 ^ 15 = 0
+nop
+nop
+nop
+
+sw   x4, 0(x0)        # mem[0] = 21
+nop
+nop
+nop
+
+lw   x7, 0(x0)        # x7 = 21
+nop
+nop
+nop
+
+add  x8, x7, x3       # x8 = 21 + 4096 = 4117 (tests lw + lui)
+nop
+nop
+nop
+
+ebreak                # Clean simulation halt
