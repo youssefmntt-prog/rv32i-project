@@ -53,3 +53,21 @@ assemble:
 
 clean:
 	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt
+
+# ---------------- Phase 3 unit tests ----------------
+UFLAGS = --binary --timing --trace --assert -Wall --timescale 1ns/1ps \
+         -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM
+
+.PHONY: test_cache test_tlb
+
+test_cache:
+	mkdir -p $(BUILD_DIR)
+	$(VERILATOR) $(UFLAGS) --top-module tb_cache --Mdir $(BUILD_DIR)/cache \
+	    rtl/dmem.sv rtl/slow_mem.sv rtl/cache.sv tb/tb_cache.sv
+	./$(BUILD_DIR)/cache/Vtb_cache
+
+test_tlb:
+	mkdir -p $(BUILD_DIR)
+	$(VERILATOR) $(UFLAGS) --top-module tb_tlb --Mdir $(BUILD_DIR)/tlb \
+	    rtl/dmem.sv rtl/slow_mem.sv rtl/tlb.sv rtl/ptw.sv tb/tb_tlb.sv
+	./$(BUILD_DIR)/tlb/Vtb_tlb
