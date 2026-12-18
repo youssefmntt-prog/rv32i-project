@@ -7,7 +7,8 @@
 // ============================================================
 module core_top import rv32i_pkg::*; (
     input logic clk,
-    input logic rst_n
+    input logic rst_n,
+    input logic static_mode = 1'b0
 );
 
   // ================= IF =================
@@ -16,12 +17,36 @@ module core_top import rv32i_pkg::*; (
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
 
+  logic        if_pred_taken;
+  logic [31:0] if_pred_target;
+  logic        ex_branch_resolved;
+  logic        ex_branch_taken;
+  logic [31:0] ex_branch_target;
+  logic        ex_branch_mispred;
+  logic        idex_valid_q;
+  logic [31:0] idex_pc_q;
+
+  branch_predictor #(.ENTRIES(64)) branch_predictor_inst (
+      .clk          (clk),
+      .rst_n        (rst_n),
+      .static_mode  (static_mode),
+      .fetch_pc     (if_pc),
+      .pred_taken   (if_pred_taken),
+      .pred_target  (if_pred_target),
+      .update_en    (idex_valid_q && ex_branch_resolved),
+      .update_pc    (idex_pc_q),
+      .update_taken (ex_branch_taken),
+      .update_target(ex_branch_target)
+  );
+
   if_stage if_stage_inst (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if),
       .pc_sel_jump   (jump_taken_ex),
       .pc_jump_target(jump_target_ex),
+      .pred_taken    (if_pred_taken),
+      .pred_target   (if_pred_target),
       .pc_out        (if_pc),
       .instr_out     (if_instr)
   );
@@ -29,20 +54,28 @@ module core_top import rv32i_pkg::*; (
   // ============== IF/ID register ==============
   logic        ifid_valid_q;
   logic [31:0] ifid_pc_q, ifid_instr_q;
+  logic        ifid_pred_taken_q;
+  logic [31:0] ifid_pred_target_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      ifid_valid_q <= 1'b0;
-      ifid_pc_q    <= 32'd0;
-      ifid_instr_q <= 32'h0000_0013; // NOP
+      ifid_valid_q       <= 1'b0;
+      ifid_pc_q          <= 32'd0;
+      ifid_instr_q       <= 32'h0000_0013; // NOP
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
     end else if (jump_taken_ex) begin
-      ifid_valid_q <= 1'b0;
-      ifid_pc_q    <= 32'd0;
-      ifid_instr_q <= 32'h0000_0013;
+      ifid_valid_q       <= 1'b0;
+      ifid_pc_q          <= 32'd0;
+      ifid_instr_q       <= 32'h0000_0013;
+      ifid_pred_taken_q  <= 1'b0;
+      ifid_pred_target_q <= 32'd0;
     end else if (!stall_id) begin
-      ifid_valid_q <= 1'b1;
-      ifid_pc_q    <= if_pc;
-      ifid_instr_q <= if_instr;
+      ifid_valid_q       <= 1'b1;
+      ifid_pc_q          <= if_pc;
+      ifid_instr_q       <= if_instr;
+      ifid_pred_taken_q  <= if_pred_taken;
+      ifid_pred_target_q <= if_pred_target;
     end
   end
 
@@ -71,42 +104,49 @@ module core_top import rv32i_pkg::*; (
   );
 
   // ============== ID/EX register ==============
-  logic        idex_valid_q;
-  logic [31:0] idex_pc_q, idex_rs1_q, idex_rs2_q, idex_imm_q;
+  logic [31:0] idex_rs1_q, idex_rs2_q, idex_imm_q;
   logic [4:0]  idex_rs1_addr_q, idex_rs2_addr_q, idex_rd_addr_q;
   ctrl_t       idex_ctrl_q;
+  logic        idex_pred_taken_q;
+  logic [31:0] idex_pred_target_q;
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      idex_valid_q    <= 1'b0;
-      idex_ctrl_q     <= '0;
-      idex_pc_q       <= 32'd0;
-      idex_rs1_q      <= 32'd0;
-      idex_rs2_q      <= 32'd0;
-      idex_imm_q      <= 32'd0;
-      idex_rs1_addr_q <= 5'd0;
-      idex_rs2_addr_q <= 5'd0;
-      idex_rd_addr_q  <= 5'd0;
+      idex_valid_q       <= 1'b0;
+      idex_ctrl_q        <= '0;
+      idex_pc_q          <= 32'd0;
+      idex_rs1_q         <= 32'd0;
+      idex_rs2_q         <= 32'd0;
+      idex_imm_q         <= 32'd0;
+      idex_rs1_addr_q    <= 5'd0;
+      idex_rs2_addr_q    <= 5'd0;
+      idex_rd_addr_q     <= 5'd0;
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
     end else if (jump_taken_ex || bubble_ex) begin
-      idex_valid_q    <= 1'b0;
-      idex_ctrl_q     <= '0;
-      idex_pc_q       <= 32'd0;
-      idex_rs1_q      <= 32'd0;
-      idex_rs2_q      <= 32'd0;
-      idex_imm_q      <= 32'd0;
-      idex_rs1_addr_q <= 5'd0;
-      idex_rs2_addr_q <= 5'd0;
-      idex_rd_addr_q  <= 5'd0;
+      idex_valid_q       <= 1'b0;
+      idex_ctrl_q        <= '0;
+      idex_pc_q          <= 32'd0;
+      idex_rs1_q         <= 32'd0;
+      idex_rs2_q         <= 32'd0;
+      idex_imm_q         <= 32'd0;
+      idex_rs1_addr_q    <= 5'd0;
+      idex_rs2_addr_q    <= 5'd0;
+      idex_rd_addr_q     <= 5'd0;
+      idex_pred_taken_q  <= 1'b0;
+      idex_pred_target_q <= 32'd0;
     end else begin
-      idex_valid_q    <= ifid_valid_q;
-      idex_ctrl_q     <= ifid_valid_q ? id_ctrl : '0;
-      idex_pc_q       <= ifid_pc_q;
-      idex_rs1_q      <= id_rs1_data;
-      idex_rs2_q      <= id_rs2_data;
-      idex_imm_q      <= id_imm;
-      idex_rs1_addr_q <= id_rs1_addr;
-      idex_rs2_addr_q <= id_rs2_addr;
-      idex_rd_addr_q  <= id_rd_addr;
+      idex_valid_q       <= ifid_valid_q;
+      idex_ctrl_q        <= ifid_valid_q ? id_ctrl : '0;
+      idex_pc_q          <= ifid_pc_q;
+      idex_rs1_q         <= id_rs1_data;
+      idex_rs2_q         <= id_rs2_data;
+      idex_imm_q         <= id_imm;
+      idex_rs1_addr_q    <= id_rs1_addr;
+      idex_rs2_addr_q    <= id_rs2_addr;
+      idex_rd_addr_q     <= id_rd_addr;
+      idex_pred_taken_q  <= ifid_valid_q ? ifid_pred_taken_q : 1'b0;
+      idex_pred_target_q <= ifid_pred_target_q;
     end
   end
 
@@ -120,19 +160,25 @@ module core_top import rv32i_pkg::*; (
   assign exmem_fwd_data = (exmem_ctrl_q.wb_sel == WB_PC4) ? exmem_pc4_q : exmem_alu_result_q;
 
   ex_stage ex_stage_inst (
-      .ctrl          (idex_ctrl_q),
-      .pc            (idex_pc_q),
-      .rs1_data      (idex_rs1_q),
-      .rs2_data      (idex_rs2_q),
-      .imm           (idex_imm_q),
-      .fwd_a_sel     (fwd_a_sel),
-      .fwd_b_sel     (fwd_b_sel),
-      .fwd_exmem_data(exmem_fwd_data),
-      .fwd_memwb_data(memwb_wb_data_q),
-      .alu_result    (ex_alu_result),
-      .store_data    (ex_store_data),
-      .jump_target   (jump_target_ex),
-      .jump_taken    (jump_taken_ex)
+      .ctrl             (idex_ctrl_q),
+      .pc               (idex_pc_q),
+      .rs1_data         (idex_rs1_q),
+      .rs2_data         (idex_rs2_q),
+      .imm              (idex_imm_q),
+      .pred_taken       (idex_pred_taken_q),
+      .pred_target      (idex_pred_target_q),
+      .fwd_a_sel        (fwd_a_sel),
+      .fwd_b_sel        (fwd_b_sel),
+      .fwd_exmem_data   (exmem_fwd_data),
+      .fwd_memwb_data   (memwb_wb_data_q),
+      .alu_result       (ex_alu_result),
+      .store_data       (ex_store_data),
+      .jump_target      (jump_target_ex),
+      .jump_taken       (jump_taken_ex),
+      .branch_resolved  (ex_branch_resolved),
+      .branch_taken_out (ex_branch_taken),
+      .branch_target_out(ex_branch_target),
+      .branch_mispred   (ex_branch_mispred)
   );
 
   // ============== EX/MEM register ==============
