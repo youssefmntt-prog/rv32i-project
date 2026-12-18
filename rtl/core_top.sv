@@ -8,7 +8,7 @@
 module core_top import rv32i_pkg::*; (
     input logic clk,
     input logic rst_n,
-    input logic static_mode = 1'b0
+    input logic static_mode
 );
 
   // ================= IF =================
