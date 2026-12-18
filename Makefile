@@ -25,6 +25,8 @@ RTL_SRCS = rtl/rv32i_pkg.sv \
            rtl/branch_predictor.sv \
            rtl/cache.sv \
            rtl/tlb.sv \
+           rtl/ptw.sv \
+           rtl/slow_mem.sv \
            rtl/core_top.sv
 
 TB_SRCS  = tb/tb_core.sv
@@ -58,7 +60,7 @@ clean:
 UFLAGS = --binary --timing --trace --assert -Wall --timescale 1ns/1ps \
          -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM
 
-.PHONY: test_cache test_tlb
+.PHONY: test_cache test_tlb measure
 
 test_cache:
 	mkdir -p $(BUILD_DIR)
@@ -71,3 +73,8 @@ test_tlb:
 	$(VERILATOR) $(UFLAGS) --top-module tb_tlb --Mdir $(BUILD_DIR)/tlb \
 	    rtl/dmem.sv rtl/slow_mem.sv rtl/tlb.sv rtl/ptw.sv tb/tb_tlb.sv
 	./$(BUILD_DIR)/tlb/Vtb_tlb
+
+# Phase 3: run all locality programs in ideal-memory and cache+TLB modes
+# and print the results table (CPI, hit rates) for the report.
+measure: build
+	$(PYTHON) sw/measure.py
