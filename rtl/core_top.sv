@@ -17,6 +17,11 @@ module core_top import rv32i_pkg::*; (
   logic        jump_taken_ex;
   logic [31:0] jump_target_ex;
 
+  // Exceptions / redirect (Phase 2 Part B)
+  logic        exc_valid;
+  logic        redirect_taken;
+  logic [31:0] redirect_target;
+
   logic        if_pred_taken;
   logic [31:0] if_pred_target;
   logic        ex_branch_resolved;
@@ -33,7 +38,7 @@ module core_top import rv32i_pkg::*; (
       .fetch_pc     (if_pc),
       .pred_taken   (if_pred_taken),
       .pred_target  (if_pred_target),
-      .update_en    (idex_valid_q && ex_branch_resolved),
+      .update_en    (idex_valid_q && ex_branch_resolved && !exc_valid),
       .update_pc    (idex_pc_q),
       .update_taken (ex_branch_taken),
       .update_target(ex_branch_target)
@@ -43,8 +48,8 @@ module core_top import rv32i_pkg::*; (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if),
-      .pc_sel_jump   (jump_taken_ex),
-      .pc_jump_target(jump_target_ex),
+      .pc_sel_jump   (redirect_taken),
+      .pc_jump_target(redirect_target),
       .pred_taken    (if_pred_taken),
       .pred_target   (if_pred_target),
       .pc_out        (if_pc),
@@ -64,7 +69,7 @@ module core_top import rv32i_pkg::*; (
       ifid_instr_q       <= 32'h0000_0013; // NOP
       ifid_pred_taken_q  <= 1'b0;
       ifid_pred_target_q <= 32'd0;
-    end else if (jump_taken_ex) begin
+    end else if (redirect_taken) begin
       ifid_valid_q       <= 1'b0;
       ifid_pc_q          <= 32'd0;
       ifid_instr_q       <= 32'h0000_0013;
@@ -123,7 +128,7 @@ module core_top import rv32i_pkg::*; (
       idex_rd_addr_q     <= 5'd0;
       idex_pred_taken_q  <= 1'b0;
       idex_pred_target_q <= 32'd0;
-    end else if (jump_taken_ex || bubble_ex) begin
+    end else if (redirect_taken || bubble_ex) begin
       idex_valid_q       <= 1'b0;
       idex_ctrl_q        <= '0;
       idex_pc_q          <= 32'd0;
@@ -194,6 +199,14 @@ module core_top import rv32i_pkg::*; (
       exmem_store_data_q <= 32'd0;
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
+    end else if (exc_valid) begin
+      // Faulting instr is in MEM: squash the younger instr in EX
+      exmem_valid_q      <= 1'b0;
+      exmem_ctrl_q       <= '0;
+      exmem_alu_result_q <= 32'd0;
+      exmem_store_data_q <= 32'd0;
+      exmem_pc4_q        <= 32'd0;
+      exmem_rd_addr_q    <= 5'd0;
     end else begin
       exmem_valid_q      <= idex_valid_q;
       exmem_ctrl_q       <= idex_ctrl_q;
@@ -204,12 +217,63 @@ module core_top import rv32i_pkg::*; (
     end
   end
 
+  // ================= Exceptions (Phase 2 Part B) =================
+  // Taken when the faulting instruction is in MEM: older instrs in WB
+  // retire normally, younger ones in IF/ID/EX are squashed.
+  localparam logic [31:0] TRAP_VECTOR = 32'h0000_0004;
+
+  logic        mem_misalign;
+  logic [3:0]  exc_cause;
+  logic [31:0] mepc_q;
+  logic [3:0]  mcause_q;
+
+  always_comb begin
+    mem_misalign = 1'b0;
+    if (exmem_ctrl_q.mem_read || exmem_ctrl_q.mem_write) begin
+      case (exmem_ctrl_q.mem_size)
+        2'b10:   mem_misalign = (exmem_alu_result_q[1:0] != 2'b00);
+        2'b01:   mem_misalign = exmem_alu_result_q[0];
+        default: mem_misalign = 1'b0;
+      endcase
+    end
+  end
+
+  always_comb begin
+    exc_valid = 1'b0;
+    exc_cause = 4'd0;
+    if (exmem_valid_q) begin
+      if (exmem_ctrl_q.illegal) begin
+        exc_valid = 1'b1;
+        exc_cause = 4'd2;   // illegal instruction
+      end else if (exmem_ctrl_q.is_ecall) begin
+        exc_valid = 1'b1;
+        exc_cause = 4'd11;  // ECALL
+      end else if (mem_misalign) begin
+        exc_valid = 1'b1;
+        exc_cause = exmem_ctrl_q.mem_write ? 4'd6 : 4'd4;  // store / load misaligned
+      end
+    end
+  end
+
+  assign redirect_taken  = exc_valid || jump_taken_ex;
+  assign redirect_target = exc_valid ? TRAP_VECTOR : jump_target_ex;
+
+  always_ff @(posedge clk or negedge rst_n) begin
+    if (!rst_n) begin
+      mepc_q   <= 32'd0;
+      mcause_q <= 4'd0;
+    end else if (exc_valid) begin
+      mepc_q   <= exmem_pc4_q - 32'd4;
+      mcause_q <= exc_cause;
+    end
+  end
+
   // ================= MEM =================
   logic [31:0] mem_rdata;
 
   mem_stage mem_stage_inst (
       .clk       (clk),
-      .valid     (exmem_valid_q),
+      .valid     (exmem_valid_q && !exc_valid),
       .ctrl      (exmem_ctrl_q),
       .alu_result(exmem_alu_result_q),
       .store_data(exmem_store_data_q),
@@ -234,7 +298,7 @@ module core_top import rv32i_pkg::*; (
       memwb_store_addr_q  <= 32'd0;
       memwb_store_data_q  <= 32'd0;
     end else begin
-      memwb_valid_q       <= exmem_valid_q;
+      memwb_valid_q       <= exmem_valid_q && !exc_valid;
       memwb_ctrl_q        <= exmem_ctrl_q;
       memwb_alu_result_q  <= exmem_alu_result_q;
       memwb_mem_rdata_q   <= mem_rdata;
