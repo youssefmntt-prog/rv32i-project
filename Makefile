@@ -8,7 +8,7 @@ BUILD_DIR  = obj_dir
 SIM_BIN    = $(BUILD_DIR)/V$(TOP_MODULE)
 
 PROGRAM    ?= tb/programs/sample_hazards.s
-MAX_CYCLES ?= 1000
+MAX_CYCLES ?= 20000
 
 # List rv32i_pkg.sv first so all modules see shared types
 RTL_SRCS = rtl/rv32i_pkg.sv \
@@ -25,6 +25,8 @@ RTL_SRCS = rtl/rv32i_pkg.sv \
            rtl/branch_predictor.sv \
            rtl/cache.sv \
            rtl/tlb.sv \
+           rtl/ptw.sv \
+           rtl/slow_mem.sv \
            rtl/core_top.sv
 
 TB_SRCS  = tb/tb_core.sv
@@ -53,3 +55,26 @@ assemble:
 
 clean:
 	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt
+
+# ---------------- Phase 3 unit tests ----------------
+UFLAGS = --binary --timing --trace --assert -Wall --timescale 1ns/1ps \
+         -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM
+
+.PHONY: test_cache test_tlb measure
+
+test_cache:
+	mkdir -p $(BUILD_DIR)
+	$(VERILATOR) $(UFLAGS) --top-module tb_cache --Mdir $(BUILD_DIR)/cache \
+	    rtl/dmem.sv rtl/slow_mem.sv rtl/cache.sv tb/tb_cache.sv
+	./$(BUILD_DIR)/cache/Vtb_cache
+
+test_tlb:
+	mkdir -p $(BUILD_DIR)
+	$(VERILATOR) $(UFLAGS) --top-module tb_tlb --Mdir $(BUILD_DIR)/tlb \
+	    rtl/dmem.sv rtl/slow_mem.sv rtl/tlb.sv rtl/ptw.sv tb/tb_tlb.sv
+	./$(BUILD_DIR)/tlb/Vtb_tlb
+
+# Phase 3: run all locality programs in ideal-memory and cache+TLB modes
+# and print the results table (CPI, hit rates) for the report.
+measure: build
+	$(PYTHON) sw/measure.py

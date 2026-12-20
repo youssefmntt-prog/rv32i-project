@@ -8,18 +8,24 @@
 module core_top import rv32i_pkg::*; (
     input logic clk,
     input logic rst_n,
-    input logic static_mode
+    input logic static_mode,
+    input logic mem_ideal      // 1 = ideal 1-cycle memory (CPI baseline), 0 = TLB + cache
 );
 
   // ================= IF =================
   logic [31:0] if_pc, if_instr;
   logic        stall_if, stall_id, bubble_ex;
+  logic        hz_stall_if, hz_stall_id;   // load-use stall from hazard_unit
+  logic        mem_stall;                  // MEM stage busy (cache/TLB miss)
   logic        jump_taken_ex;
+  assign stall_if = hz_stall_if || mem_stall;
+  assign stall_id = hz_stall_id || mem_stall;
   logic [31:0] jump_target_ex;
 
   // Exceptions / redirect (Phase 2 Part B)
   logic        exc_valid;
   logic        redirect_taken;
+  logic        redirect_go;
   logic [31:0] redirect_target;
 
   logic        if_pred_taken;
@@ -38,7 +44,7 @@ module core_top import rv32i_pkg::*; (
       .fetch_pc     (if_pc),
       .pred_taken   (if_pred_taken),
       .pred_target  (if_pred_target),
-      .update_en    (idex_valid_q && ex_branch_resolved && !exc_valid),
+      .update_en    (idex_valid_q && ex_branch_resolved && !exc_valid && !mem_stall),
       .update_pc    (idex_pc_q),
       .update_taken (ex_branch_taken),
       .update_target(ex_branch_target)
@@ -48,7 +54,7 @@ module core_top import rv32i_pkg::*; (
       .clk           (clk),
       .rst_n         (rst_n),
       .stall         (stall_if),
-      .pc_sel_jump   (redirect_taken),
+      .pc_sel_jump   (redirect_go),
       .pc_jump_target(redirect_target),
       .pred_taken    (if_pred_taken),
       .pred_target   (if_pred_target),
@@ -69,7 +75,7 @@ module core_top import rv32i_pkg::*; (
       ifid_instr_q       <= 32'h0000_0013; // NOP
       ifid_pred_taken_q  <= 1'b0;
       ifid_pred_target_q <= 32'd0;
-    end else if (redirect_taken) begin
+    end else if (redirect_go) begin
       ifid_valid_q       <= 1'b0;
       ifid_pc_q          <= 32'd0;
       ifid_instr_q       <= 32'h0000_0013;
@@ -128,7 +134,9 @@ module core_top import rv32i_pkg::*; (
       idex_rd_addr_q     <= 5'd0;
       idex_pred_taken_q  <= 1'b0;
       idex_pred_target_q <= 32'd0;
-    end else if (redirect_taken || bubble_ex) begin
+    end else if (mem_stall) begin
+      // MEM stage busy: keep the instruction in EX where it is
+    end else if (redirect_go || bubble_ex) begin
       idex_valid_q       <= 1'b0;
       idex_ctrl_q        <= '0;
       idex_pc_q          <= 32'd0;
@@ -207,7 +215,7 @@ module core_top import rv32i_pkg::*; (
       exmem_store_data_q <= 32'd0;
       exmem_pc4_q        <= 32'd0;
       exmem_rd_addr_q    <= 5'd0;
-    end else begin
+    end else if (!mem_stall) begin
       exmem_valid_q      <= idex_valid_q;
       exmem_ctrl_q       <= idex_ctrl_q;
       exmem_alu_result_q <= ex_alu_result;
@@ -257,6 +265,8 @@ module core_top import rv32i_pkg::*; (
 
   assign redirect_taken  = exc_valid || jump_taken_ex;
   assign redirect_target = exc_valid ? TRAP_VECTOR : jump_target_ex;
+  // An exception always redirects; a branch only when EX is allowed to advance.
+  assign redirect_go     = exc_valid || (jump_taken_ex && !mem_stall);
 
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
@@ -273,15 +283,19 @@ module core_top import rv32i_pkg::*; (
 
   mem_stage mem_stage_inst (
       .clk       (clk),
+      .rst_n     (rst_n),
+      .mem_ideal (mem_ideal),
       .valid     (exmem_valid_q && !exc_valid),
       .ctrl      (exmem_ctrl_q),
       .alu_result(exmem_alu_result_q),
       .store_data(exmem_store_data_q),
-      .mem_rdata (mem_rdata)
+      .mem_rdata (mem_rdata),
+      .mem_stall (mem_stall)
   );
 
   // ============== MEM/WB register ==============
   logic        memwb_valid_q;
+  logic        memwb_stale_q;   // MEM/WB is held during a stall: already retired, still forwardable
   ctrl_t       memwb_ctrl_q;
   logic [31:0] memwb_alu_result_q, memwb_mem_rdata_q, memwb_pc4_q;
   logic [31:0] memwb_store_addr_q, memwb_store_data_q;
@@ -297,7 +311,14 @@ module core_top import rv32i_pkg::*; (
       memwb_rd_addr_q     <= 5'd0;
       memwb_store_addr_q  <= 32'd0;
       memwb_store_data_q  <= 32'd0;
+      memwb_stale_q       <= 1'b0;
+    end else if (mem_stall) begin
+      // Freeze MEM/WB. Its instruction was written back this cycle,
+      // so mark it stale so it is not retired/written a second time,
+      // but keep its data so it can still be forwarded to EX.
+      memwb_stale_q       <= 1'b1;
     end else begin
+      memwb_stale_q       <= 1'b0;
       memwb_valid_q       <= exmem_valid_q && !exc_valid;
       memwb_ctrl_q        <= exmem_ctrl_q;
       memwb_alu_result_q  <= exmem_alu_result_q;
@@ -320,7 +341,7 @@ module core_top import rv32i_pkg::*; (
 
   assign wb_rd_addr = memwb_rd_addr_q;
   assign wb_rd_data = memwb_wb_data_q;
-  assign wb_rd_we   = memwb_valid_q && memwb_ctrl_q.reg_write;
+  assign wb_rd_we   = memwb_valid_q && !memwb_stale_q && memwb_ctrl_q.reg_write;
 
   // ================= Hazard Unit =================
   hazard_unit hazard_unit_inst (
@@ -336,8 +357,8 @@ module core_top import rv32i_pkg::*; (
       .memwb_reg_write(memwb_valid_q && memwb_ctrl_q.reg_write),
       .fwd_a_sel      (fwd_a_sel),
       .fwd_b_sel      (fwd_b_sel),
-      .stall_if       (stall_if),
-      .stall_id       (stall_id),
+      .stall_if       (hz_stall_if),
+      .stall_id       (hz_stall_id),
       .bubble_ex      (bubble_ex)
   );
 
