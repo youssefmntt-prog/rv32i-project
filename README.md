@@ -1,28 +1,44 @@
 # RV32I 5-Stage Pipelined Processor
 
-A 5-stage pipelined **RV32I** processor in SystemVerilog, simulated with Verilator.
+A 5-stage pipelined **RV32I** processor in SystemVerilog, simulated with Verilator and verified against a Python golden model.
 Course project for **EECG341 Advanced Processor Architecture**, Cairo University, Faculty of Engineering, EECE Department.
 
 ## Project status
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
-| 0 | Baseline hazard-free datapath check | Passing against the golden model |
-| 1 | Forwarding and load-use stalling | Pending |
-| 2 | Branches, exceptions, 2-bit predictor + BTB | Pending |
-| 3 | Data cache, TLB, page table walker | Unit tests passing on branch `phase3`; pipeline integration pending |
-| Bonus | Assertions and coverage | Not started |
+| 0 | Baseline datapath check | Passing |
+| 1 | Forwarding and load-use stalling | Passing |
+| 2 | Branches, precise exceptions, 2-bit BHT + BTB | Passing |
+| 3 | Data cache, TLB, page table walker | Passing |
+| Bonus | Assertions and coverage | Not attempted |
 
-## Pipeline
+Every test program retires exactly the same instruction trace as `sw/golden_model.py`.
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    IF[IF<br/>Fetch] --> ID[ID<br/>Decode] --> EX[EX<br/>Execute] --> MEM[MEM<br/>Memory] --> WB[WB<br/>Write back]
+    IF["<b>IF</b><br/>PC<br/>BHT + BTB"] --> ID["<b>ID</b><br/>Decode<br/>Hazard unit"] --> EX["<b>EX</b><br/>ALU<br/>Forwarding<br/>Branch resolve"] --> MEM["<b>MEM</b><br/>TLB + cache<br/>Exceptions"] --> WB["<b>WB</b><br/>Write back"]
 ```
 
-## Phase 3: memory hierarchy
+| Control path | From | To | Purpose |
+| :--- | :--- | :--- | :--- |
+| Forwarding | MEM, WB | EX | Avoid stalls on back-to-back dependencies |
+| Load-use stall | ID | IF, ID | One bubble when a load feeds the next instruction |
+| Branch redirect | EX | IF | Fetch the correct path after a mispredict |
+| Exception redirect | MEM | IF | Flush younger instructions, jump to the trap vector |
+| Memory stall | MEM | IF to EX | Freeze the pipeline during a cache or TLB miss |
 
-The code is on the `phase3` branch. Planned data path after integration:
+| Phase | What was built | Main files |
+| :--- | :--- | :--- |
+| 1 | Forwarding from EX/MEM and MEM/WB, one-cycle load-use stall | `hazard_unit.sv`, `ex_stage.sv` |
+| 2 | Branches and jumps, 64-entry 2-bit saturating BHT with BTB, precise exceptions with pipeline flush | `branch_predictor.sv`, `core_top.sv` |
+| 3 | Data cache, TLB, page table walker, stall logic | `cache.sv`, `tlb.sv`, `ptw.sv`, `slow_mem.sv`, `mem_stage.sv` |
+
+Exceptions jump to the trap vector `0x4`: illegal instruction (cause 2), ECALL (11), misaligned load (4) and misaligned store (6).
+
+### Memory hierarchy
 
 ```mermaid
 flowchart LR
@@ -34,25 +50,38 @@ flowchart LR
     W -. refill .-> TLB
 ```
 
-| Block | File | Design |
-| :--- | :--- | :--- |
-| Data cache | `rtl/cache.sv` | Direct-mapped, 16 sets, 16-byte lines, write-through, no-write-allocate |
-| TLB | `rtl/tlb.sv` | 4 entries, fully associative, FIFO replacement, write permission bit |
-| Page table walker | `rtl/ptw.sv` | Single level, table base `0x3F00`, 256-byte pages |
-| Backing memory | `rtl/slow_mem.sv` | Fixed 4-cycle latency per access |
+| Block | Design |
+| :--- | :--- |
+| Data cache | Direct-mapped, 16 sets, 16-byte lines (256 B), write-through, no-write-allocate |
+| TLB | 4 entries, fully associative, FIFO replacement, write-permission bit |
+| Page table walker | Single level, table base `0x3F00`, 256-byte pages |
+| Backing memory | Fixed 4-cycle latency per access |
 
-Stall cycles measured in unit simulation:
+## Results
 
-| Event | Stall cycles |
-| :--- | :---: |
-| Cache read hit | 0 |
-| Cache read miss (4-word refill) | 17 |
-| Cache write (write-through) | 4 |
-| TLB miss (page walk) | 4 |
+**Phase 2: static (always not-taken) vs dynamic (2-bit BHT + BTB)**
+
+| Program | Static CPI | Dynamic CPI | Static mispredict | Dynamic mispredict |
+| :--- | ---: | ---: | ---: | ---: |
+| `loc_sequential` | 1.561 | 1.159 | 97.9% | 3.6% |
+| `phase2_step2_predictor` | 1.315 | 1.130 | 87.5% | 25.0% |
+| `sample_branch` | 1.550 | 1.350 | 80.0% | 40.0% |
+
+**Phase 3: ideal memory vs TLB + cache** (`make measure`)
+
+| Program | Ideal CPI | CPI with TLB + cache | Cache hit | TLB hit |
+| :--- | ---: | ---: | ---: | ---: |
+| `loc_sequential` | 1.16 | 1.74 | 58.3% | 99.5% |
+| `loc_temporal` | 1.03 | 1.31 | 96.0% | 99.0% |
+| `loc_stride` | 1.06 | 6.56 | 0.0% | 95.0% |
+| `tlb_few_pages` | 1.03 | 1.29 | 96.7% | 96.7% |
+| `tlb_many_pages` | 1.12 | 4.59 | 95.0% | 0.0% |
+
+`loc_stride` conflicts on every cache set, and `tlb_many_pages` cycles through 8 pages in a 4-entry TLB, so both thrash on purpose.
 
 ## Getting started
 
-Requirements: Verilator 5.0+, `make`, `g++`, Python 3, and GTKWave or WaveTrace (Ubuntu 24.04 / WSL recommended).
+Requirements: Verilator 5.0+, `make`, `g++`, Python 3, and GTKWave or WaveTrace (Ubuntu 24.04 or WSL).
 
 ```bash
 sudo apt install -y verilator build-essential make git python3 gtkwave
@@ -60,41 +89,48 @@ git clone https://github.com/youssefmntt-prog/rv32i-project
 cd rv32i-project
 ```
 
-Run the Phase 0 and Phase 3 tests:
+| Command | What it does |
+| :--- | :--- |
+| `make test` | Runs the default program and compares with the golden model |
+| `make test PROGRAM=tb/programs/p1_load_use.s` | Runs any assembly program |
+| `make test PROGRAM=tb/programs/p2_exc_ecall.s TRAP_VECTOR=0x4` | Programs that raise exceptions need the trap vector |
+| `make test_cache` | Cache unit test |
+| `make test_tlb` | TLB and page walker unit test |
+| `make measure` | Phase 3 CPI and hit-rate table |
+| `make clean` | Removes build output |
 
-```bash
-git checkout phase3
-make test PROGRAM=tb/programs/phase0_basic.s   # core vs. golden model
-make test_cache                                # cache unit test
-make test_tlb                                  # TLB + page walker unit test
-```
-
-Waveforms are written to `dump.vcd`, `cache.vcd` and `tlb.vcd`.
+Waveforms are written to `dump.vcd`, `cache.vcd` and `tlb.vcd`. Open them with `gtkwave dump.vcd`.
 
 ## Repository layout
 
 ```text
 rtl/    SystemVerilog design
-tb/     Testbenches and assembly test programs
-sw/     RV32I assembler, golden model, test runner
-docs/   Report template and original course instructions
+tb/     Testbenches (tb_core, tb_cache, tb_tlb) and test programs (tb/programs)
+sw/     Assembler, golden model, test runner, measurement script
+docs/   Report template and the original course instructions
 ```
 
-## Team workflow
+Test programs are named by phase: `p1_*` hazards, `p2_*` exceptions, `loc_*` and `tlb_*` memory hierarchy, `p3_*` exceptions combined with cache misses.
 
-Each phase has its own branch and is merged into `main` once its tests pass.
-
-```bash
-git checkout -b phase1 origin/main    # use phase2 for Phase 2
-# edit and test
-git add -A
-git commit -m "Describe the change"
-git push -u origin phase1
-```
+## Team
 
 | Member | Responsibility |
 | :--- | :--- |
-| Youssef Montasser | Phase 3: memory hierarchy |
+| Nooreldin Elhossainy | Phase 1: pipeline hazards |
+| Ahmed Mansour, Mahmoud Hablas | Phase 2: branches, exceptions, branch prediction |
+| Youssef Montasser, Youssef Hamed | Phase 3: cache, TLB, page table walker, integration |
+
+### Workflow
+
+Each phase was developed on its own branch and merged into `main` through a pull request once its tests passed.
+
+```text
+main ─┬─ phase1  ──┐
+      ├─ phase2  ──┼─► integration ─► final-project ─► main
+      └─ phase3  ──┘
+```
+
+To contribute: branch from `main`, run `make test` and the relevant unit tests, then open a pull request.
 
 ## Credits
 
