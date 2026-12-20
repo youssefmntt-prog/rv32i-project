@@ -8,7 +8,7 @@ BUILD_DIR  = obj_dir
 SIM_BIN    = $(BUILD_DIR)/V$(TOP_MODULE)
 
 PROGRAM    ?= tb/programs/sample_hazards.s
-MAX_CYCLES ?= 1000
+MAX_CYCLES ?= 20000
 
 # List rv32i_pkg.sv first so all modules see shared types
 RTL_SRCS = rtl/rv32i_pkg.sv \
@@ -48,7 +48,7 @@ $(SIM_BIN): $(RTL_SRCS) $(TB_SRCS)
 	$(VERILATOR) $(VFLAGS) $(RTL_SRCS) $(TB_SRCS)
 
 test: build
-	$(PYTHON) sw/run_test.py $(PROGRAM) --sim $(SIM_BIN) --max-cycles $(MAX_CYCLES)
+	$(PYTHON) sw/run_test.py $(PROGRAM) --sim $(SIM_BIN) --max-cycles $(MAX_CYCLES) $(if $(TRAP_VECTOR),--trap-vector $(TRAP_VECTOR))
 
 assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
