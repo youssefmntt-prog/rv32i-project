@@ -181,6 +181,21 @@ module id_stage import rv32i_pkg::*; (
           ctrl.illegal   = 1'b1;
         end
       end
+       
+      7'b1100011: begin // Branches: BEQ, BNE, BLT, BGE, BLTU, BGEU
+        unique case (funct3)
+          3'b000, 3'b001, 3'b100, 3'b101, 3'b110, 3'b111: begin
+            ctrl.is_branch     = 1'b1;
+            ctrl.branch_funct3 = funct3;
+            imm                = imm_b;
+          end
+          default: begin
+            ctrl.illegal = 1'b1;
+          end
+        endcase
+      end
+
+      
 
       default: begin
         // Phase 2: Add 7'b1100011 (Branches: BEQ/BNE/BLT/BGE/BLTU/BGEU)
