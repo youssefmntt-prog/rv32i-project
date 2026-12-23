@@ -11,7 +11,7 @@ Course project for **EECG341 Advanced Processor Architecture**, Cairo University
 | 1 | Forwarding and load-use stalling | Passing |
 | 2 | Branches, precise exceptions, 2-bit BHT + BTB | Passing |
 | 3 | Data cache, TLB, page table walker | Passing |
-| Bonus | Assertions and coverage | Not attempted |
+| Bonus | Assertions and coverage | 29 assertions, 49/49 cover points ([details](docs/bonus_report.md)) |
 
 Every test program retires exactly the same instruction trace as `sw/golden_model.py`.
 
@@ -97,6 +97,8 @@ cd rv32i-project
 | `make test_cache` | Cache unit test |
 | `make test_tlb` | TLB and page walker unit test |
 | `make measure` | Phase 3 CPI and hit-rate table |
+| `make coverage` | Runs all programs, writes `coverage_report.md` |
+| `make mutants` | Plants bugs in a copy to show the assertions catch them |
 | `make clean` | Removes build output |
 
 Waveforms are written to `dump.vcd`, `cache.vcd` and `tlb.vcd`. Open them with `gtkwave dump.vcd`.

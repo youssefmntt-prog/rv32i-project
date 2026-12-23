@@ -29,12 +29,12 @@ RTL_SRCS = rtl/rv32i_pkg.sv \
            rtl/slow_mem.sv \
            rtl/core_top.sv
 
-TB_SRCS  = tb/tb_core.sv
+TB_SRCS  = tb/tb_core.sv tb/pipeline_checker.sv
 
 # Verilator 5 flags
 VFLAGS = --binary --timing --trace --assert -Wall \
          --timescale 1ns/1ps \
-         -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM \
+         -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-SYNCASYNCNET \
          --top-module $(TOP_MODULE) \
          --Mdir $(BUILD_DIR)
 
@@ -54,7 +54,7 @@ assemble:
 	$(PYTHON) sw/asm.py $(PROGRAM)
 
 clean:
-	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt
+	rm -rf $(BUILD_DIR) *.vcd retire_log.txt golden_log.txt coverage_report.md
 
 # ---------------- Phase 3 unit tests ----------------
 UFLAGS = --binary --timing --trace --assert -Wall --timescale 1ns/1ps \
@@ -78,3 +78,20 @@ test_tlb:
 # and print the results table (CPI, hit rates) for the report.
 measure: build
 	$(PYTHON) sw/measure.py
+
+# ---------------- Bonus: assertions + coverage ----------------
+# Verilator's --binary main does not save coverage, so tb/cov_main.cpp does.
+.PHONY: coverage
+
+coverage:
+	mkdir -p $(BUILD_DIR)/cov
+	$(VERILATOR) --cc --exe --build --timing --trace --assert --coverage -Wall \
+	    --timescale 1ns/1ps -Wno-DECLFILENAME -Wno-UNUSEDSIGNAL -Wno-UNUSEDPARAM -Wno-SYNCASYNCNET \
+	    --top-module tb_core --Mdir $(BUILD_DIR)/cov \
+	    $(RTL_SRCS) $(TB_SRCS) $(CURDIR)/tb/cov_main.cpp
+	$(PYTHON) sw/coverage.py
+
+# Plant bugs in a temporary copy and check that the assertions catch them
+.PHONY: mutants
+mutants: coverage
+	$(PYTHON) sw/mutants.py
