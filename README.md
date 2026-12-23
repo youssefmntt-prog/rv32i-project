@@ -118,9 +118,10 @@ Test programs are named by phase: `p1_*` hazards, `p2_*` exceptions, `loc_*` and
 
 | Member | Responsibility |
 | :--- | :--- |
-| Nooreldin Elhossainy | Phase 1: pipeline hazards |
+| Nooreldin Elhossainy | Phase 0 and Phase 1: baseline test program, pipeline hazards |
 | Ahmed Mansour, Mahmoud Hablas | Phase 2: branches, exceptions, branch prediction |
 | Youssef Montasser, Youssef Hamed | Phase 3: cache, TLB, page table walker, integration |
+| Ahmed Hossam El-Din Hassan Mohamed | Bonus: assertions and functional coverage |
 
 ### Workflow
 
